@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.19)
+project(baikai-kernel-tests LANGUAGES CXX)
+enable_testing()
+add_executable(baikai-test-dispatch test-dispatch.cpp)
+target_compile_features(baikai-test-dispatch PRIVATE cxx_std_17)
+target_include_directories(baikai-test-dispatch PRIVATE ../../ggml/include)
+add_test(NAME baikai-dispatch COMMAND baikai-test-dispatch)

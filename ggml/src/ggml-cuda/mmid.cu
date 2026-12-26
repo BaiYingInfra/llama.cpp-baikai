@@ -22,6 +22,34 @@ struct mm_ids_helper_store {
 };
 static_assert(sizeof(mm_ids_helper_store) == 4, "unexpected size for mm_ids_helper_store");
 
+static __device__ void write_tile_spec(ggml_cuda_mm_id_tile_spec * tile_spec, int expert,
+        int nex_prev, int n_dumped, uint3 tile_width) {
+    int col_low  = nex_prev;
+    int col_high = nex_prev + min(int(tile_width.z), n_dumped);
+
+    // The while loop covers all tiles at the seams containing the column with % tile_width == 0.
+    // The tiles of the skipped slots are empty, no matrix multiplication is done for them.
+    while (col_high > int(fastdiv(col_low + tile_width.z - 1, tile_width) * tile_width.z)) {
+        tile_spec[fastdiv(col_low + tile_width.z - 1, tile_width) + max(expert, 0)]
+            = {expert, col_low, expert < 0 ? col_low : col_high, /*padding =*/ 0};
+
+        col_low  = col_high;
+        col_high = min(col_high + int(tile_width.z), nex_prev + n_dumped);
+    }
+
+    if (expert < 0) {
+        return;
+    }
+
+    // Finally, at most one extra tile_spec between the seams per expert.
+    tile_spec[fastdiv(nex_prev + n_dumped + tile_width.z - 1, tile_width) + expert]
+        = {expert, col_low, col_high, /*padding =*/ 0};
+}
+
+#if defined(GGML_USE_HIP) && defined(__linux__)
+#include "../../../baikai/kernels/hip/group-ids.cuh"
+#endif
+
 // the generic path passes 0, which needs no padding since it never groups lanes by token
 template <int n> struct mm_ids_pow2 { static constexpr int value = 2*mm_ids_pow2<(n + 1)/2>::value; };
 template <>      struct mm_ids_pow2<1> { static constexpr int value = 1; };
@@ -254,26 +282,7 @@ static __global__ void mm_ids_helper(
         return;
     }
 
-    int col_low  = nex_prev;
-    int col_high = nex_prev + min(int(tile_width.z), n_dumped);
-
-    // The while loop covers all tiles at the seams containing the column with % tile_width == 0.
-    // The tiles of the skipped slots are empty, no matrix multiplication is done for them.
-    while (col_high > int(fastdiv(col_low + tile_width.z - 1, tile_width) * tile_width.z)) {
-        tile_spec[fastdiv(col_low + tile_width.z - 1, tile_width) + max(expert, 0)]
-            = {expert, col_low, expert < 0 ? col_low : col_high, /*padding =*/ 0};
-
-        col_low  = col_high;
-        col_high = min(col_high + int(tile_width.z), nex_prev + n_dumped);
-    }
-
-    if (expert < 0) {
-        return;
-    }
-
-    // Finally, at most one extra tile_spec between the seams per expert.
-    tile_spec[fastdiv(nex_prev + n_dumped + tile_width.z - 1, tile_width) + expert]
-        = {expert, col_low, col_high, /*padding =*/ 0};
+    write_tile_spec(tile_spec, expert, nex_prev, n_dumped, tile_width);
 }
 
 template <int n_expert_used_template, ggml_type type_dst>

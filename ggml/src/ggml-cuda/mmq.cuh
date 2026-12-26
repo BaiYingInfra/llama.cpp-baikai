@@ -792,6 +792,10 @@ static __global__ void mul_mat_q_stream_k_fixup(
     }
 }
 
+#if defined(GGML_USE_HIP) && defined(__linux__)
+#include "../../../baikai/kernels/hip/fixed-k.cuh"
+#endif
+
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion>
 static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
     const int id = ggml_cuda_get_device();
@@ -821,6 +825,12 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
 #endif // defined(GGML_USE_HIP)
     const dim3 block_nums_xy_tiling = rows_innermost ? dim3(nti, args.ntj, ntzw) : dim3(args.ntj, nti, ntzw);
 
+#if defined(GGML_USE_HIP) && defined(__linux__)
+    if (baikai_launch_fixed_mmq<type, J, fallback, prec_src1, has_fusion>(
+            args, stream, cc, nti, block_dims, nbytes_shared)) {
+        return;
+    }
+#endif
     GGML_ASSERT(args.ids_dst || args.nchannels_y % args.nchannels_x == 0);
     GGML_ASSERT(                args.nsamples_y  % args.nsamples_x  == 0);
     const int channel_ratio = args.ids_dst ? 1 : args.nchannels_y / args.nchannels_x;

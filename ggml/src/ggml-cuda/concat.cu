@@ -5,6 +5,10 @@
 
 #include <stdint.h>
 
+#if defined(GGML_USE_HIP)
+#include "../../../baikai/kernels/hip/concat.cuh"
+#endif
+
 // contiguous kernels
 template <typename T, int dim>
 static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE) concat_cont(const T * x,
@@ -327,6 +331,12 @@ void ggml_cuda_op_concat(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 
     GGML_ASSERT(src0->type == src1->type);
     GGML_ASSERT(dst->type  == src0->type);
+
+#if defined(GGML_USE_HIP)
+    if (try_concat_transposed_prefix(ctx, dst, dim)) {
+        return;
+    }
+#endif
 
     if (ggml_is_quantized(src0->type)) {
         if (dim == 3) {

@@ -28,3 +28,10 @@ void ggml_cuda_launch_mm_ids_helper(
         const int si1, const int sis1, const bool write_inverse,
         void * __restrict__ dst, const int nrows, const int64_t stride_channel_dst, const int64_t stride_col_dst, const ggml_type type_dst,
         cudaStream_t stream);
+
+#if defined(GGML_USE_HIP) && defined(__linux__)
+struct ggml_backend_cuda_context;
+void baikai_group_mmq_ids(ggml_backend_cuda_context & ctx, const int * ids, int * src, int * dst,
+                             ggml_cuda_mm_id_tile_spec * spec, int * bounds, int width, int experts,
+                             int tokens, int channels, int si1, int sis1, bool inverse, cudaStream_t stream);
+#endif

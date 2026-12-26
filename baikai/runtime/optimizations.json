@@ -1,0 +1,52 @@
+[
+  {
+    "id": "hip_graph_f32_copy",
+    "backend": "rocm",
+    "platforms": ["linux-x64"],
+    "requires": ["HIP graph capture", "strided F32 copy"],
+    "kind": "correctness"
+  },
+  {
+    "id": "transposed_prefix_concat",
+    "backend": "rocm",
+    "platforms": ["linux-x64", "windows-x64"],
+    "gpu": "gfx1151",
+    "switch": "BAIKAI_PARITY_CONCAT",
+    "default_on": ["linux-x64"],
+    "requires": ["F32", "prefix=3", "transposed QKV"],
+    "tokens": {"linux-x64": [33, 4096], "windows-x64": [33, 1024]},
+    "channels": {"linux-x64": [8192, 10240], "windows-x64": [8192]}
+  },
+  {
+    "id": "moe_column_reduction",
+    "backend": "rocm",
+    "platforms": ["linux-x64", "windows-x64"],
+    "gpu": "gfx1151",
+    "switch": "BAIKAI_PARITY_REDUCTION",
+    "default_on": ["linux-x64"],
+    "requires": ["F32", "embedding=2048", "top_k=8"],
+    "tokens": {"linux-x64": [33, 2048], "windows-x64": [33, 1024]}
+  },
+  {
+    "id": "moe_ranked_top8",
+    "backend": "rocm",
+    "platforms": ["linux-x64"],
+    "gpu": "gfx1151",
+    "switch": "BAIKAI_PARITY_IDS",
+    "default_on": ["linux-x64"],
+    "requires": ["argsort prefix", "experts=256", "top_k=8", "seam tiles"],
+    "tokens": {"linux-x64": [33, 2048]}
+  },
+  {
+    "id": "fixed_k_mmq",
+    "backend": "rocm",
+    "platforms": ["linux-x64"],
+    "gpu": "gfx1151",
+    "switch": "BAIKAI_MMQ",
+    "default_on": ["linux-x64"],
+    "requires": ["F32 output", "Q8 activations", "unfused", "shape-specific tile"],
+    "weights": ["Q8_0", "Q4_K", "Q5_K"],
+    "expert_dependency": "moe_ranked_top8",
+    "tokens": {"linux-x64": [512, 2048]}
+  }
+]

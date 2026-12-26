@@ -4,6 +4,10 @@
 #include "quantize.cuh"
 #include "mmid.cuh"
 
+#if defined(GGML_USE_HIP) && defined(__linux__)
+#include "../../../baikai/kernels/hip/select-tile.cuh"
+#endif
+
 #include <climits>
 #include <cstdint>
 
@@ -257,6 +261,10 @@ void ggml_cuda_mul_mat_q(
     const size_t y_block_size       = use_native_fp4 ? sizeof(block_fp4_mmq) : sizeof(block_q8_1_mmq);
     const size_t y_values_per_block = use_native_fp4 ? QK_FP4_MMQ            : QK8_1_MMQ;
 
+#if defined(GGML_USE_HIP) && defined(__linux__)
+    const bool ranked_ids = baikai::ranked_ids(ids, ne02);
+#endif
+
     int J_best        = 0;
     int nthreads_best = 0;
     {
@@ -274,6 +282,11 @@ void ggml_cuda_mul_mat_q(
         }
 
         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best);
+#if defined(GGML_USE_HIP) && defined(__linux__)
+        if (!fusion && !fallback && prec_src1 == GGML_PREC_Q8 && ne03 == 1 && ne13 == 1 && (ids || ne12 == 1)) {
+            baikai_select_tile(src0, dst, ids, ranked_ids, cc, ids ? ne12 : ne11, smpbo, J_best, nthreads_best);
+        }
+#endif
     }
     GGML_ASSERT(J_best > 0);
 
@@ -342,6 +355,15 @@ void ggml_cuda_mul_mat_q(
     const int ntj = ggml_cuda_mm_ids_n_tiles(ne02, ne_get_rows, J_best);
     ggml_cuda_pool_alloc<ggml_cuda_mm_id_tile_spec> tile_spec(ctx.pool(), ntj);
 
+    ggml_cuda_pool_alloc<int> bounds(ctx.pool());
+#if defined(GGML_USE_HIP) && defined(__linux__)
+    static const bool use_ids = baikai::read_switch("BAIKAI_PARITY_IDS");
+    if (use_ids && cc == GGML_CUDA_CC_OFFSET_AMD + 0x1151 && baikai::group_top8(
+            ranked_ids, ne02, n_expert_used, ne12, ggml_cuda_mm_ids_tiles_by_col(ne02, ne_get_rows, J_best))) {
+        bounds.alloc(257);
+    }
+#endif
+
     // gate/up activations are broadcast across experts (ne11 == 1): quantize each token once and
     // scatter to its slots. ids_src1 then holds the inverse map (token slot -> compact row).
     const bool dedup_bcast = ne11 == 1 && n_expert_used > 1;
@@ -351,8 +373,16 @@ void ggml_cuda_mul_mat_q(
         const int si1  = ids->nb[1] / ggml_element_size(ids);
         const int sis1 = nb12 / nb11;
 
-        ggml_cuda_launch_mm_ids_helper((const int32_t *) ids->data, ids_src1.get(), ids_dst.get(), tile_spec.get(),
-            ne02, ne12, n_expert_used, ne11, J_best, si1, sis1, /*write_inverse =*/ dedup_bcast, dst_d, ne0, s1, s2, dst->type, stream);
+#if defined(GGML_USE_HIP) && defined(__linux__)
+        if (bounds.ptr) {
+            baikai_group_mmq_ids(ctx, (const int32_t *) ids->data, ids_src1.get(), ids_dst.get(), tile_spec.get(), bounds.ptr, J_best,
+                ne02, ne12, ne11, si1, sis1, /*write_inverse =*/ dedup_bcast, stream);
+        } else
+#endif
+        {
+            ggml_cuda_launch_mm_ids_helper((const int32_t *) ids->data, ids_src1.get(), ids_dst.get(), tile_spec.get(),
+                ne02, ne12, n_expert_used, ne11, J_best, si1, sis1, /*write_inverse =*/ dedup_bcast, dst_d, ne0, s1, s2, dst->type, stream);
+        }
         CUDA_CHECK(cudaGetLastError());
     }
 
@@ -404,7 +434,7 @@ void ggml_cuda_mul_mat_q(
         ne00, ne01, ne_get_rows, s01, ne_get_rows, s1,
         ne02,    1, s02, s12, s2,
         ne03, ne13, s03, s13, s3,
-        ntj, J_best, fusion_device};
+        ntj, J_best, fusion_device, bounds.ptr};
 
     ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
 }
